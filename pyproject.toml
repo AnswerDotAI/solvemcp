@@ -35,6 +35,7 @@ safepyrun = "solvemcp._modidx:d"
 include = ["solvemcp"]
 
 [tool.nbdev]
+to_meta = ["export"]
 allowed_metadata_keys = ['solveit']
 allowed_cell_metadata_keys = ['solveit_ai']
 
