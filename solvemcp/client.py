@@ -1,4 +1,17 @@
-'High-level MCP client interface for solvemcp.'
+r"""High-level Model Context Protocol (MCP) client over stdio, Streamable HTTP, and legacy HTTP+SSE transports.
+
+Construct a client with `MCPClient.stdio` for local subprocess servers or `MCPClient.http` for remote servers (which auto-detects Streamable HTTP and falls back to legacy HTTP+SSE on 4xx). Use `MCPClient` as a context manager; once initialized, server tools with valid Python identifiers are attached directly as callable attributes alongside `call_tool` and `rpc`.
+
+```python
+with MCPClient.stdio(["python", "-m", "my_mcp_server"]) as mcp:
+    print(list(mcp.tools))
+    res = mcp.call_tool("echo", text="hello")
+```
+
+Methods raise `MCPRemoteError` on JSON-RPC errors, `MCPTimeout` when a request exceeds `request_timeout`, `MCPTransportError` on subprocess or HTTP failures, and `MCPError` on protocol negotiation errors.
+"""
+# - order: 1
+# - title: Client
 
 import contextlib, threading
 from typing import Any, Callable, Iterator
@@ -9,9 +22,8 @@ from fastcore.meta import delegates
 from fastcore.utils import *
 from fastcore.funccall import mk_tool
 
-from .transports import (LegacySSETransport, MCPError, MCPRemoteError, MCPTimeout, MCPTransport,
-                         MCPTransportError, StdioTransport, StreamableHTTPTransport, _as_list,
-                         _is_notif, _is_req, _is_resp, _now)
+from .transports import (LegacySSETransport, MCPError, MCPRemoteError, MCPTimeout, MCPTransport, MCPTransportError,
+    StdioTransport, StreamableHTTPTransport, _as_list, _is_notif, _is_req, _is_resp, _now)
 
 
 def _rpc_msg(method:str, *, id_:Any=None, params:dict|None=None):
@@ -32,8 +44,8 @@ class MCPClient:
     supported_protocol_versions = ('2025-06-18', '2025-03-26', '2024-11-05')
 
     def __init__(self, transport:MCPTransport, *, client_name:str='solvemcp', client_version:str='0.1.0',
-                 capabilities:dict|None=None, protocol_version:str|None=None, init_timeout:float=20.0,
-                 request_timeout:float=30.0, auto_initialize:bool=True, auto_tools:bool=True):
+        capabilities:dict|None=None, protocol_version:str|None=None, init_timeout:float=20.0,
+        request_timeout:float=30.0, auto_initialize:bool=True, auto_tools:bool=True):
         self.t = transport
         self.client_info = dict(name=client_name, version=client_version)
         self.capabilities = capabilities or {}
@@ -104,9 +116,9 @@ class MCPClient:
     # --- lifecycle
 
     def initialize(self, *, timeout:float|None=None, capabilities:dict|None=None, protocol_version:str|None=None):
+        "Negotiate protocol version with the server, populate server metadata, and send `notifications/initialized`."
         if protocol_version: self.protocol_version = protocol_version
-        init_params = dict(protocolVersion=self.protocol_version, capabilities=capabilities or self.capabilities,
-                           clientInfo=self.client_info)
+        init_params = dict(protocolVersion=self.protocol_version, capabilities=capabilities or self.capabilities, clientInfo=self.client_info)
 
         last_err = None
         versions = (self.protocol_version,) + tuple(v for v in self.supported_protocol_versions if v != self.protocol_version)
@@ -119,8 +131,7 @@ class MCPClient:
                 raise
 
             pv = resp.get('protocolVersion') or resp.get('protocol_version')
-            if pv and pv not in self.supported_protocol_versions:
-                raise MCPError(f'Server negotiated unsupported protocol version: {pv}')
+            if pv and pv not in self.supported_protocol_versions: raise MCPError(f'Server negotiated unsupported protocol version: {pv}')
             if pv: self.protocol_version = pv
 
             # Inform transport (HTTP header)
@@ -137,6 +148,7 @@ class MCPClient:
         raise MCPError('Failed to initialize')
 
     def close(self):
+        "Close the underlying transport and release any subprocess or HTTP resources."
         with contextlib.suppress(Exception): self.t.close()
 
     def listen(self):
@@ -186,10 +198,12 @@ class MCPClient:
             return
 
     def on(self, method:str, f:Callable[[AttrDict], Any]):
+        "Register a handler `f(msg)` for inbound server notifications matching `method`."
         self._handlers.setdefault(method, []).append(f)
         return f
 
     def on_server_request(self, f:Callable[[AttrDict], Any]):
+        "Register a handler `f(msg)` for server-initiated JSON-RPC requests."
         self._server_request_handler = f
         return f
 
@@ -205,11 +219,13 @@ class MCPClient:
         except httpx.HTTPError as e: raise MCPTransportError(str(e)) from e
 
     def notify(self, method:str, params:dict|None=None):
+        "Send a JSON-RPC notification (no response expected)."
         msg = _rpc_msg(method, params=params)
         self._send(msg)
         return True
 
     def cancel(self, request_id:Any, *, reason:str|None=None):
+        "Send a `notifications/cancelled` message for an in-flight `request_id`."
         params = {'requestId': request_id}
         if reason: params['reason'] = reason
         self.notify('notifications/cancelled', params)
@@ -224,6 +240,7 @@ class MCPClient:
     # --- requests
 
     def rpc(self, method:str, params:dict|None=None, *, id_:Any=None, timeout:float|None=None, stream:bool=False)->Any:
+        "Send a JSON-RPC request and return its result (or stream iterator when `stream=True`)."
         if stream: return self.rpc_stream(method, params=params, id_=id_)
 
         rid = id_ if id_ is not None else self._new_id()
@@ -254,6 +271,7 @@ class MCPClient:
             with self._pending_lock: self._pending.pop(rid, None)
 
     def rpc_stream(self, method:str, params:dict|None=None, *, id_:Any=None)->Iterator[AttrDict]:
+        "Send a JSON-RPC request and yield streamed SSE messages (Streamable HTTP only)."
         if not isinstance(self.t, StreamableHTTPTransport):
             raise MCPTransportError('rpc_stream is supported only for Streamable HTTP responses (SSE)')
 
@@ -271,6 +289,7 @@ class MCPClient:
     # --- tools
 
     def refresh_tools(self):
+        "Fetch `tools/list` and attach valid identifier tool names as callable attributes."
         try: res = self.rpc('tools/list', {})
         except MCPRemoteError:
             self.tools = AttrDict()
@@ -286,9 +305,12 @@ class MCPClient:
             setattr(self, name, mk_tool(self.call_tool, t))
         return self.tools
 
-    def call_tool(self, name:str, **kwargs)->AttrDict: return self.rpc('tools/call', dict(name=name, arguments=kwargs))
+    def call_tool(self, name:str, **kwargs)->AttrDict:
+        "Invoke server tool `name` with keyword arguments."
+        return self.rpc('tools/call', dict(name=name, arguments=kwargs))
 
     def call_tool_stream(self, name:str, **kwargs)->Iterator[AttrDict]:
+        "Call tool `name` and stream SSE responses (Streamable HTTP only)."
         return self.rpc_stream('tools/call', params=dict(name=name, arguments=kwargs))
 
     def __dir__(self):

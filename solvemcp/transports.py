@@ -1,4 +1,9 @@
-'Transport layer for solvemcp.'
+r"""MCP transport implementations (`StdioTransport`, `StreamableHTTPTransport`, `LegacySSETransport`), SSE parsers, and error types.
+
+Most callers construct transports indirectly through `MCPClient.stdio` or `MCPClient.http`. Use `sse_events` and `sse_json_messages` directly to parse Server-Sent Events streams, or subclass `MCPTransport` for custom transports.
+"""
+# - order: 2
+# - title: Transports
 
 import contextlib, json, os, subprocess, threading, time
 from typing import Any, Callable, Iterable, Iterator
@@ -6,8 +11,7 @@ from typing import Any, Callable, Iterable, Iterator
 import httpx
 
 
-# ---------------------------------------------------------------------------
-# Errors
+"""## Errors"""
 
 class MCPError(Exception): "Base MCP client error."
 
@@ -26,8 +30,6 @@ class MCPTimeout(MCPError): "Request timed out."
 class MCPTransportError(MCPError): "Transport-level error."
 
 
-# ---------------------------------------------------------------------------
-# Helpers
 
 def _now(): return time.time()
 
@@ -52,17 +54,22 @@ def _is_req(msg:dict)->bool: return isinstance(msg, dict) and 'method' in msg an
 def _is_notif(msg:dict)->bool: return isinstance(msg, dict) and 'method' in msg and 'id' not in msg
 
 
-def _is_resp(msg:dict)->bool:
-    return isinstance(msg, dict) and 'id' in msg and 'method' not in msg and ('result' in msg or 'error' in msg)
+def _is_resp(msg:dict)->bool: return isinstance(msg, dict) and 'id' in msg and 'method' not in msg and ('result' in msg or 'error' in msg)
 
 
-# ---------------------------------------------------------------------------
-# SSE parsing
+"""## SSE parsing
+
+Parse Server-Sent Events streams returned by Streamable HTTP and legacy HTTP+SSE MCP servers.
+"""
 
 def sse_events(lines:Iterable[str])->Iterator[dict]:
-    """Parse SSE events from an iterable of decoded lines.
+    r"""Parse SSE events from an iterable of decoded lines.
 
-    Yields dicts with keys like: event, data, id, retry (when present). Data lines are joined by '\n' per SSE spec.
+    Yields dicts with keys such as `event`, `data`, `id`, and `retry` when present; consecutive `data:` lines join with `\n`.
+
+    ```{python}
+    list(sse_events(['event: message', 'data: {"ok": true}', '']))
+    ```
     """
     ev, data_lines = {}, []
 
@@ -103,8 +110,7 @@ def sse_json_messages(lines:Iterable[str])->Iterator[Any]:
         except json.JSONDecodeError: continue
 
 
-# ---------------------------------------------------------------------------
-# Transports
+"""## Transports"""
 
 class MCPTransport:
     """Minimal transport interface.
@@ -125,11 +131,11 @@ class StdioTransport(MCPTransport):
     "Subprocess stdio transport (newline-delimited JSON)."
 
     def __init__(self, cmd:list[str], *, cwd:str|None=None, env:dict|None=None, stderr:bool=True, text:bool=True,
-                 debug:Callable[[str], None]|None=None):
+        debug:Callable[[str], None]|None=None):
         if env is None: env = {k:v for k,v in os.environ.items() if k != 'PYTHONSAFEPATH'}
         self.cmd, self.cwd, self.env = cmd, cwd, env
         self._proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, text=text, bufsize=1)
+            stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, text=text, bufsize=1)
         self._stop = threading.Event()
         self._send_lock = threading.Lock()
         self._debug = debug
