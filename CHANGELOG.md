@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.3
+
+### New Features
+
+- Fix nbdev entry point in pyproject.toml, remove unused nbdev config, and clean up formatting in client and transports ([#5](https://github.com/AnswerDotAI/solvemcp/issues/5))
+
+
 ## 0.0.2
 
 - Move dep
