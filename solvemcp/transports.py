@@ -62,8 +62,7 @@ def _is_resp(msg:dict)->bool:
 def sse_events(lines:Iterable[str])->Iterator[dict]:
     """Parse SSE events from an iterable of decoded lines.
 
-    Yields dicts with keys like: event, data, id, retry (when present).
-    Data lines are joined by '\n' per SSE spec.
+    Yields dicts with keys like: event, data, id, retry (when present). Data lines are joined by '\n' per SSE spec.
     """
     ev, data_lines = {}, []
 
