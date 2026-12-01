@@ -28,7 +28,7 @@ Documentation = "https://AnswerDotAI.github.io/solvemcp/"
 [tool.setuptools.dynamic]
 version = { attr = "solvemcp.__version__" }
 
-[project.entry-points.nbdev]
+[project.entry-points.fastship]
 solvemcp = "solvemcp._modidx:d"
 
 [tool.setuptools.packages.find]
