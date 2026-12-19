@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solvemcp"
-dynamic = ["version"]
 description = "solvemcp - a small, pragmatic Model Context Protocol (MCP) client."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +15,7 @@ classifiers = [
 ]
 
 dependencies = ["fastcore>=2.1.18", "httpx"]
+version = "0.0.4"
 
 [project.optional-dependencies]
 dev = [ "fastship", "build", "twine", ]
@@ -24,9 +24,6 @@ dev = [ "fastship", "build", "twine", ]
 Homepage = "https://github.com/AnswerDotAI/solvemcp"
 Repository = "https://github.com/AnswerDotAI/solvemcp"
 Documentation = "https://AnswerDotAI.github.io/solvemcp/"
-
-[tool.setuptools.dynamic]
-version = { attr = "solvemcp.__version__" }
 
 [project.entry-points.fastship]
 solvemcp = "solvemcp._modidx:d"
