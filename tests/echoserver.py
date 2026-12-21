@@ -16,6 +16,9 @@ for line in sys.stdin:
     elif method=='tools/call':
         args = msg['params']['arguments']
         out = args.get('text', '')
+        if out == 'noisy':
+            p('not json')
+            print('server warning', file=sys.stderr, flush=True)
         p(dumps(tool_call_result(rid, out)))
     elif rid is not None: p(dumps(rpc_error(rid)))
 

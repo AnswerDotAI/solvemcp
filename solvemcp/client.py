@@ -17,16 +17,16 @@ import contextlib, threading
 from typing import Any, Callable, Iterator
 
 import httpx
-from fastcore.basics import AttrDict
+from concurrent.futures import Future
 from fastcore.meta import delegates
 from fastcore.utils import *
 from fastcore.funccall import mk_tool
 
 from .transports import (LegacySSETransport, MCPError, MCPRemoteError, MCPTimeout, MCPTransport, MCPTransportError,
-    StdioTransport, StreamableHTTPTransport, _as_list, _is_notif, _is_req, _is_resp, _now)
+    StdioTransport, StreamableHTTPTransport, _messages)
 
 
-def _rpc_msg(method:str, *, id_:Any=None, params:dict|None=None):
+def _rpc_msg(method:str, params:dict|None, *, id_:Any=None):
     msg = dict(jsonrpc='2.0', method=method)
     if id_ is not None: msg['id'] = id_
     if params is not None: msg['params'] = params
@@ -58,14 +58,18 @@ class MCPClient:
 
         self._id_lock = threading.Lock()
         self._next_id = 0
-        self._pending = {}  # id -> {event, resp}
+        self._pending = {}
         self._pending_lock = threading.Lock()
         self._handlers = {}
         self._server_request_handler = None
 
-        self.t.start(self._on_message)
-        if auto_initialize: self.initialize(timeout=init_timeout)
-        if auto_tools: self.refresh_tools()
+        try:
+            self.t.start(self._on_message)
+            if auto_initialize: self.initialize(timeout=init_timeout)
+            if auto_tools: self.refresh_tools()
+        except BaseException:
+            self.close()
+            raise
 
     # --- constructors
 
@@ -73,45 +77,20 @@ class MCPClient:
     @delegates(StdioTransport.__init__)
     def stdio(cls, cmd:list[str], **kwargs):
         "Create an MCP client using stdio (subprocess)."
-        t = StdioTransport(cmd, cwd=kwargs.pop('cwd', None), env=kwargs.pop('env', None), stderr=kwargs.pop('stderr', True), text=kwargs.pop('text', True), debug=kwargs.pop('debug', None))
-        return cls(t, **kwargs)
+        opts = {k:kwargs.pop(k) for k in ('cwd', 'env', 'stderr', 'text', 'debug') if k in kwargs}
+        return cls(StdioTransport(cmd, **opts), **kwargs)
 
     @classmethod
     @delegates(StreamableHTTPTransport.__init__)
     def http(cls, url:str, **kwargs):
         "Auto-detect Streamable HTTP vs legacy HTTP+SSE (per 2025-06-18 backwards compat guidance)."
-        # Split transport kwargs from client kwargs (delegates gives us `headers`, `timeout`, `debug`).
-        headers = kwargs.pop('headers', None)
-        timeout = kwargs.pop('timeout', 30.0)
-        debug = kwargs.pop('debug', None)
-        t = StreamableHTTPTransport(url, headers=headers, timeout=timeout, debug=debug)
-        c = cls(t, auto_initialize=False, auto_tools=False, **kwargs)
-        try:
-            c.initialize()
-            c.refresh_tools()
-            return c
+        opts = {k:kwargs.pop(k) for k in ('headers', 'timeout', 'debug') if k in kwargs}
+        kwargs.setdefault('init_timeout', None)  # HTTP initialization uses request_timeout by default.
+        try: return cls(StreamableHTTPTransport(url, **opts), **kwargs)
         except MCPTransportError as e:
-            # Only fall back on 4xx (404/405 etc). Anything else should surface.
-            cause = getattr(e, '__cause__', None)
-            if isinstance(cause, httpx.HTTPStatusError):
-                status = cause.response.status_code if cause.response is not None else None
-                if status and 400 <= status < 500: c.close()
-                else: raise
-            else: raise
-
-        # fallback: legacy HTTP+SSE
-        t2 = LegacySSETransport(url, headers=headers, timeout=timeout, debug=debug)
-        c2 = cls(t2, auto_initialize=False, auto_tools=False, **kwargs)
-        c2._wait_for_legacy_endpoint()
-        c2.initialize()
-        c2.refresh_tools()
-        return c2
-
-    def _wait_for_legacy_endpoint(self, timeout:float=5.0):
-        if not isinstance(self.t, LegacySSETransport): return
-        start = _now()
-        while self.t._post_url is None and _now() - start < timeout: sleep(0.01)
-        if self.t._post_url is None: raise MCPTransportError('Legacy SSE server did not send an endpoint event')
+            cause = e.__cause__
+            if not isinstance(cause, httpx.HTTPStatusError) or not cause.response.is_client_error: raise
+        return cls(LegacySSETransport(url, **opts), **kwargs)
 
     # --- lifecycle
 
@@ -173,29 +152,17 @@ class MCPClient:
             return
         if not isinstance(msg, dict): return
 
-        if _is_resp(msg):
-            rid = msg.get('id')
-            with self._pending_lock:
-                p = self._pending.get(rid)
-                if p:
-                    p['resp'] = msg
-                    p['event'].set()
-            return
-
-        if _is_req(msg):
-            if self._server_request_handler is None:
-                self._send_resp_error(msg.get('id'), code=-32601, message='Method not found')
-                return
+        if 'method' not in msg:
+            if 'id' not in msg or not ('result' in msg or 'error' in msg): return
+            with self._pending_lock: pending = self._pending.pop(msg['id'], None)
+            if pending is not None: pending.set_result(msg)
+        elif 'id' not in msg: self._emit(msg['method'], dict2obj(msg))
+        elif self._server_request_handler is None:
+            self._send_resp_error(msg['id'], code=-32601, message='Method not found')
+        else:
             try: res = self._server_request_handler(dict2obj(msg))
-            except Exception as e:
-                self._send_resp_error(msg.get('id'), code=-32000, message=str(e))
-                return
-            self._send_resp_ok(msg.get('id'), res)
-            return
-
-        if _is_notif(msg):
-            self._emit(msg.get('method', ''), dict2obj(msg))
-            return
+            except Exception as e: self._send_resp_error(msg['id'], code=-32000, message=str(e))
+            else: self._send_resp_ok(msg['id'], res)
 
     def on(self, method:str, f:Callable[[AttrDict], Any]):
         "Register a handler `f(msg)` for inbound server notifications matching `method`."
@@ -215,7 +182,6 @@ class MCPClient:
 
     def _send(self, payload:dict|list, *, stream:bool=False):
         try: return self.t.send(payload, stream=stream)
-        except httpx.HTTPStatusError as e: raise MCPTransportError(str(e)) from e
         except httpx.HTTPError as e: raise MCPTransportError(str(e)) from e
 
     def notify(self, method:str, params:dict|None=None):
@@ -246,29 +212,22 @@ class MCPClient:
         rid = id_ if id_ is not None else self._new_id()
         msg = _rpc_msg(method, id_=rid, params=params)
 
-        ev = threading.Event()
-        with self._pending_lock: self._pending[rid] = dict(event=ev, resp=None)
-
+        reply = Future()
+        with self._pending_lock: self._pending[rid] = reply
         try:
-            maybe_msgs = self._send(msg)
-            for m in _as_list(maybe_msgs):
-                if isinstance(m, dict): self._on_message(m)
-
-            ok = ev.wait(timeout or self.request_timeout)
-            if not ok:
+            for m in _messages(self._send(msg)): self._on_message(m)
+            try: resp = reply.result(timeout or self.request_timeout)
+            except TimeoutError:
                 if hasattr(self.t, 'check_alive'): self.t.check_alive()
                 if method != 'initialize':
                     with contextlib.suppress(Exception): self.cancel(rid, reason='timeout')
-                raise MCPTimeout(f'Timeout waiting for response to {method}')
-
-            with self._pending_lock: resp = self._pending.get(rid, {}).get('resp')
-            if resp is None: raise MCPError('Missing response')
-            if 'error' in resp:
-                err = resp['error']
-                raise MCPRemoteError(err.get('code', -32000), err.get('message', 'Error'), err.get('data'), method=method, id=rid)
-            return dict2obj(resp['result'])
+                raise MCPTimeout(f'Timeout waiting for response to {method}') from None
         finally:
             with self._pending_lock: self._pending.pop(rid, None)
+        if 'error' in resp:
+            err = resp['error']
+            raise MCPRemoteError(err.get('code', -32000), err.get('message', 'Error'), err.get('data'), method=method, id=rid)
+        return dict2obj(resp['result'])
 
     def rpc_stream(self, method:str, params:dict|None=None, *, id_:Any=None)->Iterator[AttrDict]:
         "Send a JSON-RPC request and yield streamed SSE messages (Streamable HTTP only)."
