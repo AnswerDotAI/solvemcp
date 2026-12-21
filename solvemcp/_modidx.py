@@ -61,15 +61,11 @@ d = { 'settings': { 'branch': 'main',
                                                                                              'solvemcp/transports.py'),
                                      'solvemcp.transports.StreamableHTTPTransport.send': ( 'api/transports.html#streamablehttptransport.send',
                                                                                            'solvemcp/transports.py'),
-                                     'solvemcp.transports.StreamableHTTPTransport.close': ( 'api/transports.html#streamablehttptransport.close',
-                                                                                            'solvemcp/transports.py'),
                                      'solvemcp.transports.LegacySSETransport': ( 'api/transports.html#legacyssetransport',
                                                                                  'solvemcp/transports.py'),
                                      'solvemcp.transports.LegacySSETransport.start': ( 'api/transports.html#legacyssetransport.start',
                                                                                        'solvemcp/transports.py'),
                                      'solvemcp.transports.LegacySSETransport.send': ( 'api/transports.html#legacyssetransport.send',
-                                                                                      'solvemcp/transports.py'),
-                                     'solvemcp.transports.LegacySSETransport.close': ( 'api/transports.html#legacyssetransport.close',
-                                                                                       'solvemcp/transports.py')}}}
+                                                                                      'solvemcp/transports.py')}}}
 
 docs = {'API': ['solvemcp.client', 'solvemcp.transports']}

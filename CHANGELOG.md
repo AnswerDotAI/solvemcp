@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.4
+
+### Bug Fixes
+
+- Handle JSON and streamed MCP replies consistently ([#6](https://github.com/AnswerDotAI/solvemcp/pull/6)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.3
 
 ### New Features
