@@ -13,7 +13,7 @@ Methods raise `MCPRemoteError` on JSON-RPC errors, `MCPTimeout` when a request e
 # - order: 1
 # - title: Client
 
-import contextlib, threading
+import contextlib, itertools, threading
 from typing import Any, Callable, Iterator
 
 import httpx
@@ -56,8 +56,7 @@ class MCPClient:
         self.server_capabilities = None
         self.instructions = None
 
-        self._id_lock = threading.Lock()
-        self._next_id = 0
+        self._ids = itertools.count(1)
         self._pending = {}
         self._pending_lock = threading.Lock()
         self._handlers = {}
@@ -141,10 +140,15 @@ class MCPClient:
 
     # --- dispatch
 
-    def _new_id(self):
-        with self._id_lock:
-            self._next_id += 1
-            return self._next_id
+    @contextlib.contextmanager
+    def _request(self, method, params, id_, reply=None):
+        with self._pending_lock:
+            if id_ is None: id_ = next(i for i in self._ids if i not in self._pending)
+            elif id_ in self._pending: raise MCPError(f'Request {id_!r} already pending')
+            self._pending[id_] = reply
+        try: yield _rpc_msg(method, params, id_=id_)
+        finally:
+            with self._pending_lock: del self._pending[id_]
 
     def _on_message(self, msg:dict):
         if isinstance(msg, list):
@@ -154,8 +158,9 @@ class MCPClient:
 
         if 'method' not in msg:
             if 'id' not in msg or not ('result' in msg or 'error' in msg): return
-            with self._pending_lock: pending = self._pending.pop(msg['id'], None)
-            if pending is not None: pending.set_result(msg)
+            with self._pending_lock:
+                pending = self._pending.get(msg['id'])
+                if pending is not None and not pending.done(): pending.set_result(msg)
         elif 'id' not in msg: self._emit(msg['method'], dict2obj(msg))
         elif self._server_request_handler is None:
             self._send_resp_error(msg['id'], code=-32601, message='Method not found')
@@ -180,9 +185,15 @@ class MCPClient:
 
     # --- sending
 
-    def _send(self, payload:dict|list, *, stream:bool=False):
-        try: return self.t.send(payload, stream=stream)
+    def _responses(self, payload:dict|list, *, stream:bool=False):
+        try:
+            replies = self.t.send(payload, stream=stream)
+            if stream and replies is None: raise MCPTransportError('Transport did not return a stream iterator')
+            yield from _messages(replies)
         except httpx.HTTPError as e: raise MCPTransportError(str(e)) from e
+
+    def _send(self, payload):
+        for msg in self._responses(payload): self._on_message(msg)
 
     def notify(self, method:str, params:dict|None=None):
         "Send a JSON-RPC notification (no response expected)."
@@ -209,21 +220,16 @@ class MCPClient:
         "Send a JSON-RPC request and return its result (or stream iterator when `stream=True`)."
         if stream: return self.rpc_stream(method, params=params, id_=id_)
 
-        rid = id_ if id_ is not None else self._new_id()
-        msg = _rpc_msg(method, id_=rid, params=params)
-
         reply = Future()
-        with self._pending_lock: self._pending[rid] = reply
-        try:
-            for m in _messages(self._send(msg)): self._on_message(m)
+        with self._request(method, params, id_, reply) as msg:
+            rid = msg['id']
+            self._send(msg)
             try: resp = reply.result(timeout or self.request_timeout)
             except TimeoutError:
                 if hasattr(self.t, 'check_alive'): self.t.check_alive()
                 if method != 'initialize':
                     with contextlib.suppress(Exception): self.cancel(rid, reason='timeout')
                 raise MCPTimeout(f'Timeout waiting for response to {method}') from None
-        finally:
-            with self._pending_lock: self._pending.pop(rid, None)
         if 'error' in resp:
             err = resp['error']
             raise MCPRemoteError(err.get('code', -32000), err.get('message', 'Error'), err.get('data'), method=method, id=rid)
@@ -234,16 +240,10 @@ class MCPClient:
         if not isinstance(self.t, StreamableHTTPTransport):
             raise MCPTransportError('rpc_stream is supported only for Streamable HTTP responses (SSE)')
 
-        rid = id_ if id_ is not None else self._new_id()
-        msg = _rpc_msg(method, id_=rid, params=params)
-
-        it = self._send(msg, stream=True)
-        if it is None: raise MCPTransportError('Transport did not return a stream iterator')
-
-        for raw in it:
-            if not isinstance(raw, dict): continue
-            self._on_message(raw)
-            yield dict2obj(raw)
+        with self._request(method, params, id_) as msg:
+            for raw in self._responses(msg, stream=True):
+                self._on_message(raw)
+                yield dict2obj(raw)
 
     # --- tools
 
