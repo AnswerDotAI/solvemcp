@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.5
+
+### Bug Fixes
+
+- Reserve request IDs across streamed and ordinary MCP calls ([#7](https://github.com/AnswerDotAI/solvemcp/pull/7)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.4
 
 ### Bug Fixes
