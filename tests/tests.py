@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-from fastcore.test import test_eq
+from fastcore.test import expect_fail, test_eq
 
 import http.server, json, sys, threading
 from contextlib import closing, contextmanager
@@ -35,6 +35,7 @@ def _http_server():
             msg = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             method, rid = msg['method'], msg.get('id')
             if method == 'notifications/initialized': return self._send(status=202)
+            if method == 'unavailable': return self._send(status=503)
             if method == 'tools/list': return self._events(listing_notification(), tools_list_result(rid))
             headers = {}
             if method == 'initialize':
@@ -70,10 +71,13 @@ if __name__ == '__main__':
     with _http_server() as url:
         with MCPClient.http(url, client_name='t', client_version='0') as c:
             test_eq(c.echo(text='yo').content[0].text, 'yo')
-            stream = list(c.rpc_stream('tools/list', params={}))
-            test_eq(stream[0].method, 'notifications/message')
+            with closing(c.rpc_stream('tools/list', id_=0)) as stream:
+                test_eq(next(stream).method, 'notifications/message')
+                with expect_fail(MCPError, contains='already pending'): c.rpc('tools/list', id_=0)
+            test_eq(c.rpc('tools/list', id_=0).tools[0].name, 'echo')
             reply, = c.call_tool_stream('echo', text='streamed JSON')
             test_eq(reply.result.content[0].text, 'streamed JSON')
+            with expect_fail(MCPTransportError): list(c.rpc_stream('unavailable'))
             seen = Queue()
             c.on('notifications/message', seen.put)
             c.listen()
