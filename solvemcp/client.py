@@ -96,34 +96,27 @@ class MCPClient:
     def initialize(self, *, timeout:float|None=None, capabilities:dict|None=None, protocol_version:str|None=None):
         "Negotiate protocol version with the server, populate server metadata, and send `notifications/initialized`."
         if protocol_version: self.protocol_version = protocol_version
-        init_params = dict(protocolVersion=self.protocol_version, capabilities=capabilities or self.capabilities, clientInfo=self.client_info)
-
-        last_err = None
-        versions = (self.protocol_version,) + tuple(v for v in self.supported_protocol_versions if v != self.protocol_version)
+        versions = uniqueify([self.protocol_version, *self.supported_protocol_versions])
         for ver in versions:
-            init_params['protocolVersion'] = ver
-            try: resp = self.rpc('initialize', init_params, timeout=timeout or self.request_timeout)
+            params = dict(protocolVersion=ver, capabilities=capabilities or self.capabilities, clientInfo=self.client_info)
+            try: resp = self.rpc('initialize', params, timeout=timeout)
             except MCPRemoteError as e:
-                last_err = e
-                if e.code == -32602 or 'Unsupported protocol version' in e.message: continue
+                if ver != versions[-1] and (e.code == -32602 or 'Unsupported protocol version' in e.message): continue
                 raise
+            break
 
-            pv = resp.get('protocolVersion') or resp.get('protocol_version')
-            if pv and pv not in self.supported_protocol_versions: raise MCPError(f'Server negotiated unsupported protocol version: {pv}')
-            if pv: self.protocol_version = pv
+        pv = resp.get('protocolVersion') or resp.get('protocol_version')
+        if pv and pv not in self.supported_protocol_versions: raise MCPError(f'Server negotiated unsupported protocol version: {pv}')
+        if pv: self.protocol_version = pv
+        # HTTP sends the negotiated version in its MCP-Protocol-Version header.
+        if hasattr(self.t, 'protocol_version'):
+            with contextlib.suppress(Exception): self.t.protocol_version = self.protocol_version
 
-            # Inform transport (HTTP header)
-            if hasattr(self.t, 'protocol_version'):
-                with contextlib.suppress(Exception): setattr(self.t, 'protocol_version', self.protocol_version)
-
-            self.server_info = dict2obj(resp.get('serverInfo', {}))
-            self.server_capabilities = dict2obj(resp.get('capabilities', {}))
-            self.instructions = resp.get('instructions')
-            self.notify('notifications/initialized', {})
-            return dict2obj(resp)
-
-        if last_err: raise last_err
-        raise MCPError('Failed to initialize')
+        self.server_info = resp.get('serverInfo', AttrDict())
+        self.server_capabilities = resp.get('capabilities', AttrDict())
+        self.instructions = resp.get('instructions')
+        self.notify('notifications/initialized', {})
+        return resp
 
     def close(self):
         "Close the underlying transport and release any subprocess or HTTP resources."
