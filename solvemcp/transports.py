@@ -10,6 +10,7 @@ from itertools import chain
 from typing import Any, Callable, Iterable, Iterator
 
 import httpx
+from fastcore.net import http_media_type
 
 
 """## Errors"""
@@ -195,7 +196,7 @@ class _HTTPTransport(MCPTransport):
             with self._c.stream('GET', url, headers=headers) as resp:
                 if resp.status_code == 405: return
                 resp.raise_for_status()
-                if not resp.headers.get('content-type', '').startswith('text/event-stream'): return
+                if http_media_type(resp) != 'text/event-stream': return
                 for ev in sse_events(resp.iter_lines()):
                     if self._stop.is_set(): return
                     self._event(ev)
@@ -221,7 +222,8 @@ class StreamableHTTPTransport(_HTTPTransport):
         self.endpoint = endpoint
         self.session_id = self.protocol_version = self._last_event_id = self._on_message = None
 
-    def _headers(self):
+    def _headers(self, msg=None):
+        if isinstance(msg, dict) and msg.get('method') == 'initialize': return {}
         h = {}
         if self.session_id: h['Mcp-Session-Id'] = self.session_id
         if self.protocol_version: h['MCP-Protocol-Version'] = self.protocol_version
@@ -240,14 +242,13 @@ class StreamableHTTPTransport(_HTTPTransport):
         self._listen(self.endpoint, headers, self._on_message)
 
     def _post(self, msg):
-        headers = {} if isinstance(msg, dict) and msg.get('method') == 'initialize' else self._headers()
-        with self._c.stream('POST', self.endpoint, json=msg, headers=headers) as resp:
+        with self._c.stream('POST', self.endpoint, json=msg, headers=self._headers(msg)) as resp:
+            resp.raise_for_status()
             if sid := resp.headers.get('Mcp-Session-Id'): self.session_id = sid
             if resp.status_code == 202: return
-            resp.raise_for_status()
-            ct = resp.headers.get('content-type', '')
-            if ct.startswith('application/json'): yield from _messages(json.loads(resp.read()))
-            elif ct.startswith('text/event-stream'):
+            ct = http_media_type(resp)
+            if ct == 'application/json': yield from _messages(json.loads(resp.read()))
+            elif ct == 'text/event-stream':
                 for ev in sse_events(resp.iter_lines()): yield from _event_messages(ev)
             else: raise MCPTransportError(f'Unknown content-type: {ct}')
 

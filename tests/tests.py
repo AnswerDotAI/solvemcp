@@ -26,7 +26,7 @@ def _http_server():
 
         def _events(self, *messages, prefix=''):
             text = prefix + ''.join(f'data: {json.dumps(m)}\n\n' for m in messages)
-            self._send(text.encode(), 'text/event-stream')
+            self._send(text.encode(), 'Text/Event-Stream; charset=utf-8')
 
         def do_GET(self):
             self._events(listing_notification(), prefix='event: endpoint\ndata: /mcp\n\n')
