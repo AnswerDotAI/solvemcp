@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.6
+
+### Bug Fixes
+
+- Recognize mixed-case media types and preserve session IDs on failed requests ([#8](https://github.com/AnswerDotAI/solvemcp/pull/8)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.5
 
 ### Bug Fixes
