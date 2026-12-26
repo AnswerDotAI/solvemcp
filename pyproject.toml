@@ -15,7 +15,7 @@ classifiers = [
 ]
 
 dependencies = ["fastcore>=2.3.43", "httpx"]
-version = "0.0.7"
+version = "0.0.8"
 
 [project.optional-dependencies]
 dev = [ "fastship", "build", "twine", ]
