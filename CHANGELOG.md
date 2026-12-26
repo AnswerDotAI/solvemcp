@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.7
+
+### Bug Fixes
+
+- Refresh callable tools and signatures when server schemas change ([#9](https://github.com/AnswerDotAI/solvemcp/pull/9)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.6
 
 ### Bug Fixes
