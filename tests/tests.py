@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from queue import Queue
 from pathlib import Path
 
-from fake_payloads import initialize_result, listing_notification, rpc_error, rpc_result, tools_list_result, tool_call_result
+from fake_payloads import TOOLS, initialize_result, listing_notification, rpc_error, rpc_result, tools_list_result, tool_call_result
 from solvemcp import *
 
 
@@ -82,6 +82,9 @@ if __name__ == '__main__':
             c.on('notifications/message', seen.put)
             c.listen()
             test_eq(seen.get(timeout=2).params.data, 'listing')
+            TOOLS.clear()
+            c.refresh_tools()
+            assert not hasattr(c, 'echo') and 'echo' not in dir(c)
 
         with closing(LegacySSETransport(url)) as t:
             t.start(seen.put)

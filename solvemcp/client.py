@@ -38,7 +38,7 @@ class MCPClient:
 
     - `rpc(method, params)` sends a JSON-RPC request and waits for the result.
     - `rpc_stream(...)` yields streamed JSON-RPC messages (Streamable HTTP only).
-    - `refresh_tools()` fetches tools and attaches callables as attributes.
+    - `refresh_tools()` updates the schemas for callable tool attributes.
     """
 
     supported_protocol_versions = ('2025-06-18', '2025-03-26', '2024-11-05')
@@ -47,6 +47,7 @@ class MCPClient:
         capabilities:dict|None=None, protocol_version:str|None=None, init_timeout:float=20.0,
         request_timeout:float=30.0, auto_initialize:bool=True, auto_tools:bool=True):
         self.t = transport
+        self.tools = AttrDict()
         self.client_info = dict(name=client_name, version=client_version)
         self.capabilities = capabilities or {}
         self.request_timeout = request_timeout
@@ -241,20 +242,10 @@ class MCPClient:
     # --- tools
 
     def refresh_tools(self):
-        "Fetch `tools/list` and attach valid identifier tool names as callable attributes."
-        try: res = self.rpc('tools/list', {})
-        except MCPRemoteError:
-            self.tools = AttrDict()
-            return self.tools
-
-        tools = res.get('tools', [])
-        self.tools = AttrDict({t['name']: dict2obj(t) for t in tools})
-
-        for t in self.tools.values():
-            name = t.name
-            if not name or not name.isidentifier(): continue
-            if hasattr(self, name): continue
-            setattr(self, name, mk_tool(self.call_tool, t))
+        "Refresh the tool schemas used for attribute lookup and completion."
+        try: tools = self.rpc('tools/list', {}).get('tools', [])
+        except MCPRemoteError: tools = []
+        self.tools = AttrDict({t.name: t for t in tools})
         return self.tools
 
     def call_tool(self, name:str, **kwargs)->AttrDict:
@@ -265,10 +256,11 @@ class MCPClient:
         "Call tool `name` and stream SSE responses (Streamable HTTP only)."
         return self.rpc_stream('tools/call', params=dict(name=name, arguments=kwargs))
 
-    def __dir__(self):
-        base = set(super().__dir__())
-        tools = set(getattr(self, 'tools', {}).keys())
-        return sorted(base | tools)
+    def __getattr__(self, name):
+        if name.isidentifier() and name in self.tools: return mk_tool(self.call_tool, self.tools[name])
+        raise AttributeError(name)
+
+    def __dir__(self): return sorted({*super().__dir__(), *filter(str.isidentifier, self.tools)})
 
 
 __all__ = ['MCPClient']
