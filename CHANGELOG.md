@@ -1,5 +1,12 @@
 <!-- do not remove -->
 
+## 0.0.8
+
+### Bug Fixes
+
+- Allow name as a tool argument in regular and streaming calls ([#10](https://github.com/AnswerDotAI/solvemcp/pull/10)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.7
 
 ### Bug Fixes
