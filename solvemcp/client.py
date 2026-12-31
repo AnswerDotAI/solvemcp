@@ -248,11 +248,11 @@ class MCPClient:
         self.tools = AttrDict({t.name: t for t in tools})
         return self.tools
 
-    def call_tool(self, name:str, **kwargs)->AttrDict:
-        "Invoke server tool `name` with keyword arguments."
+    def call_tool(self, name:str, /, **kwargs)->AttrDict:
+        "Pass the tool name positionally and its arguments by keyword, e.g. `call_tool('echo', name='Ada')`."
         return self.rpc('tools/call', dict(name=name, arguments=kwargs))
 
-    def call_tool_stream(self, name:str, **kwargs)->Iterator[AttrDict]:
+    def call_tool_stream(self, name:str, /, **kwargs)->Iterator[AttrDict]:
         "Call tool `name` and stream SSE responses (Streamable HTTP only)."
         return self.rpc_stream('tools/call', params=dict(name=name, arguments=kwargs))
 

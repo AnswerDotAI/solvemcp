@@ -130,18 +130,16 @@ class StdioTransport(MCPTransport):
             for msg in _messages(payload): on_message(msg)
 
     def _read_stderr(self):
-        for line in self._proc.stderr:
+        for line in map(self._decode_line, self._proc.stderr):
             self._stderr_lines.append(line)
-            if self._debug and (msg := self._decode_line(line).rstrip()): self._debug(f'stdio stderr: {msg}')
+            if self._debug and (msg := line.rstrip()): self._debug(f'stdio stderr: {msg}')
 
     def start(self, on_message:Callable[[dict], None]):
         threading.Thread(target=self._read_stdout, args=(on_message,), name='mcp-stdio-stdout', daemon=True).start()
         if self._proc.stderr: threading.Thread(target=self._read_stderr, name='mcp-stdio-stderr', daemon=True).start()
 
     @property
-    def stderr_output(self):
-        if self._proc.text_mode: return ''.join(self._stderr_lines)
-        return b''.join(self._stderr_lines).decode(errors='replace')
+    def stderr_output(self): return ''.join(self._stderr_lines)
 
     def check_alive(self):
         "Raise MCPTransportError if subprocess has exited."
